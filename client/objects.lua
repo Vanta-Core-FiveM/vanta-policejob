@@ -59,6 +59,32 @@ local function closestSpike(pos)
     return best, bestDist
 end
 
+-- vanta-target on the spike strip model: same request as the [E] prompt (on-duty police on foot, within 4 m of
+-- one of the server's spikes, as the server checks too)
+CreateThread(function()
+    if not Config.UseTarget then return end
+    while GetResourceState('vanta-target') ~= 'started' do Wait(100) end
+    exports['vanta-target']:AddTargetModel(Config.SpikeModel, {
+        options = { {
+            icon = 'fas fa-trash',
+            label = Lang:t('target.remove_spike'),
+            canInteract = function()
+                local ped = PlayerPedId()
+                if GetVehiclePedIsIn(ped, false) ~= 0 or not IsCop(true) then return false end
+                local spike, dist = closestSpike(GetEntityCoords(ped))
+                return spike ~= nil and dist < 4.0
+            end,
+            action = function() TriggerServerEvent('vanta-policejob:server:RemoveSpike') end,
+        } },
+        distance = 3.0,
+    })
+end)
+
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= GetCurrentResourceName() or not Config.UseTarget then return end
+    if GetResourceState('vanta-target') == 'started' then exports['vanta-target']:RemoveTargetModel(Config.SpikeModel, Lang:t('target.remove_spike')) end
+end)
+
 CreateThread(function()
     while true do
         local sleep = 1000
@@ -80,7 +106,7 @@ CreateThread(function()
                             end
                         end
                     end
-                elseif dist < 4.0 and vehicle == 0 and IsCop(true) then
+                elseif not Config.UseTarget and dist < 4.0 and vehicle == 0 and IsCop(true) then -- else the target offers it
                     DrawText3D(pos.x, pos.y, pos.z, Lang:t('info.delete_spike'))
                     if IsControlJustPressed(0, 38) then TriggerServerEvent('vanta-policejob:server:RemoveSpike') end
                 end

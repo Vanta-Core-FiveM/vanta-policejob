@@ -29,8 +29,8 @@ Doors are not handled: there is no Vanta door lock resource yet, so the stormram
 
 ### Optional
 
-- [vanta-target](https://github.com/Vanta-Core-FiveM/vanta-target): station points, garages and options on
-  players use target. Without it, or with `setr UseTarget false`, the station uses [E] prompts
+- [vanta-target](https://github.com/Vanta-Core-FiveM/vanta-target): station points, garages, options on players
+  and removing spike strips use target. Without it, or with `setr UseTarget false`, the station uses [E] prompts
 - [vanta-prison](https://github.com/Vanta-Core-FiveM/vanta-prison): needed for `/jail` and `/unjail`
 - [vanta-banking](https://github.com/Vanta-Core-FiveM/vanta-banking): fines, and `/paytow` / `/paylawyer`
   (paid from the `police` account)

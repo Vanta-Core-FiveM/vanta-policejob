@@ -248,6 +248,7 @@ local Translations = {
         garage = 'Police garage',
         helicopter = 'Police helicopter',
         impound = 'Impound lot',
+        remove_spike = 'Remove spike strip',
     },
     progress = {
         cancel_hint = '[X] cancel',
