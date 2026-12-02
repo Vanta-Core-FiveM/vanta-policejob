@@ -1,364 +1,155 @@
-local sharedItems = exports['qb-core']:GetShared('Items')
+-- Commands. Each checks the job and duty here before anything happens; commands that need a nearby
+-- person or vehicle hand over to the client, which asks the server again (and is checked again).
+-- /fine lives in vanta-banking.
 
-local function DnaHash(s)
-    local h = string.gsub(s, '.', function(c)
-        return string.format('%02x', string.byte(c))
+local function officerCommand(name, help, args, argsRequired, fn, minGrade)
+    Core.Commands.Add(name, help, args, argsRequired, function(source, a)
+        if not Police.Officer(source, minGrade) then return end
+        fn(source, a)
     end)
-    return h
 end
 
--- License
+local function clientCommand(name, help, event, ...)
+    local extra = table.pack(...)
+    officerCommand(name, help, {}, false, function(source)
+        TriggerClientEvent(event, source, table.unpack(extra, 1, extra.n))
+    end)
+end
 
-QBCore.Commands.Add('grantlicense', Lang:t('commands.license_grant'), { { name = 'id', help = Lang:t('info.player_id') }, { name = 'license', help = Lang:t('info.license_type') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.grade.level >= Config.LicenseRank then
-        if args[2] == 'driver' or args[2] == 'weapon' then
-            local SearchedPlayer = exports['qb-core']:GetPlayer(tonumber(args[1]))
-            if not SearchedPlayer then return end
-            local licenseTable = SearchedPlayer.PlayerData.metadata['licences']
-            if licenseTable[args[2]] then
-                TriggerClientEvent('QBCore:Notify', src, Lang:t('error.license_already'), 'error')
-                return
-            end
-            licenseTable[args[2]] = true
-            SearchedPlayer.Functions.SetMetaData('licences', licenseTable)
-            TriggerClientEvent('QBCore:Notify', SearchedPlayer.PlayerData.source, Lang:t('success.granted_license'), 'success')
-            TriggerClientEvent('QBCore:Notify', src, Lang:t('success.grant_license'), 'success')
-        else
-            TriggerClientEvent('QBCore:Notify', src, Lang:t('error.error_license_type'), 'error')
+-- ── Licenses ───────────────────────────────────────────────────────────────
+
+local function validLicense(kind)
+    for _, v in ipairs(Config.Licenses) do if v == kind then return true end end
+    return false
+end
+
+local function setLicense(source, args, grant)
+    local kind = tostring(args[2] or ''):lower()
+    if not validLicense(kind) then return Police.Notify(source, 'error.error_license_type', 'error') end
+    local T = Core.Functions.GetPlayer(tonumber(args[1]) or -1)
+    if not T then return Police.Notify(source, 'error.not_online', 'error') end
+    local licences = {}
+    for k, v in pairs(T.PlayerData.metadata['licences'] or {}) do licences[k] = v end
+    if grant and licences[kind] then return Police.Notify(source, 'error.license_already', 'error') end
+    if not grant and not licences[kind] then return Police.Notify(source, 'error.error_license', 'error') end
+    licences[kind] = grant
+    T.Functions.SetMetaData('licences', licences)
+    Police.Notify(T.PlayerData.source, grant and 'success.granted_license' or 'error.revoked_license', grant and 'success' or 'error')
+    Police.Notify(source, grant and 'success.grant_license' or 'success.revoke_license', 'success')
+end
+
+local licenseArgs = { { name = 'id', help = Lang:t('info.player_id') }, { name = 'license', help = Lang:t('info.license_type') } }
+officerCommand('grantlicense', Lang:t('commands.license_grant'), licenseArgs, true, function(source, args) setLicense(source, args, true) end, Config.LicenseRank)
+officerCommand('revokelicense', Lang:t('commands.license_revoke'), licenseArgs, true, function(source, args) setLicense(source, args, false) end, Config.LicenseRank)
+
+clientCommand('takedrivinglicense', Lang:t('commands.drivinglicense'), 'police:client:SeizeDriverLicense')
+
+-- ── Objects ────────────────────────────────────────────────────────────────
+
+clientCommand('spikestrip', Lang:t('commands.place_spike'), 'police:client:SpawnSpikeStrip')
+
+officerCommand('pobject', Lang:t('commands.place_object'), { { name = 'type', help = Lang:t('info.poobject_object') } }, true, function(source, args)
+    local kind = tostring(args[1] or ''):lower()
+    if kind == 'delete' then return TriggerClientEvent('police:client:deleteObject', source) end
+    if not Config.Objects[kind] then return Police.Notify(source, 'error.no_object_type', 'error') end
+    TriggerClientEvent('vanta-policejob:client:PlaceObject', source, kind)
+end)
+
+-- ── Interactions ───────────────────────────────────────────────────────────
+
+clientCommand('cuff', Lang:t('commands.cuff_player'), 'police:client:CuffPlayer')
+clientCommand('sc', Lang:t('commands.softcuff'), 'police:client:CuffPlayerSoft')
+clientCommand('jail', Lang:t('commands.jail_player'), 'police:client:JailPlayer')
+clientCommand('seizecash', Lang:t('commands.seizecash'), 'police:client:SeizeCash')
+clientCommand('anklet', Lang:t('commands.anklet'), 'police:client:CheckDistance')
+clientCommand('search', Lang:t('commands.search'), 'police:client:SearchPlayer')
+
+-- Escorting someone who is cuffed or down isn't police-only
+Core.Commands.Add('escort', Lang:t('commands.escort'), {}, false, function(source)
+    TriggerClientEvent('police:client:EscortPlayer', source)
+end)
+
+-- Callsigns show on the duty map of police and EMS
+Core.Commands.Add('callsign', Lang:t('commands.callsign'), { { name = 'name', help = Lang:t('info.callsign_name') } }, false, function(source, args)
+    local P = Core.Functions.GetPlayer(source)
+    if not P or not (Police.IsCop(P, false) or P.PlayerData.job.name == 'ambulance' or P.PlayerData.job.type == 'ems') then
+        return Police.Notify(source, 'error.on_duty_police_only', 'error')
+    end
+    local callsign = Police.Clean(table.concat(args, ' '), 16)
+    if not callsign then return end
+    P.Functions.SetMetaData('callsign', callsign)
+end)
+
+officerCommand('unjail', Lang:t('commands.unjail_player'), { { name = 'id', help = Lang:t('info.player_id') } }, true, function(source, args)
+    local target = tonumber(args[1])
+    if not target or not Core.Functions.GetPlayer(target) then return Police.Notify(source, 'error.not_online', 'error') end
+    if GetResourceState('vanta-prison') ~= 'started' then return Police.Notify(source, 'error.no_prison', 'error') end
+    if exports['vanta-prison']:Release(target) == false then return Police.Notify(source, 'error.not_in_prison', 'error') end
+    Police.Notify(source, 'success.released', 'success')
+end)
+
+-- ── Evidence ───────────────────────────────────────────────────────────────
+
+clientCommand('clearcasings', Lang:t('commands.clear_casign'), 'evidence:client:ClearCasingsInArea')
+clientCommand('clearblood', Lang:t('commands.clearblood'), 'evidence:client:ClearBlooddropsInArea')
+
+Core.Commands.Add('takedna', Lang:t('commands.takedna'), { { name = 'id', help = Lang:t('info.player_id') } }, true, function(source, args)
+    Police.TakeDna(source, args[1])
+end)
+
+officerCommand('ankletlocation', Lang:t('commands.ankletlocation'), { { name = 'cid', help = Lang:t('info.citizen_id') } }, true, function(source, args)
+    if not Police.RateLimit(source, 'ankletlocation', 5) then return end
+    Police.TrackAnklet(source, args[1])
+end)
+
+-- ── Vehicles ───────────────────────────────────────────────────────────────
+
+officerCommand('depot', Lang:t('commands.depot'), { { name = 'price', help = Lang:t('info.impound_price') } }, false, function(source, args)
+    TriggerClientEvent('police:client:ImpoundVehicle', source, false, tonumber(args[1]) or 0)
+end, Config.ImpoundRank)
+
+officerCommand('impound', Lang:t('commands.impound'), {}, false, function(source)
+    TriggerClientEvent('police:client:ImpoundVehicle', source, true)
+end, Config.ImpoundRank)
+
+local plateArg = { name = 'plate', help = Lang:t('info.plate_number') }
+officerCommand('flagplate', Lang:t('commands.flagplate'), { plateArg, { name = 'reason', help = Lang:t('info.flag_reason') } }, true, function(source, args)
+    Police.FlagPlate(source, args[1], table.concat(args, ' ', 2))
+end)
+officerCommand('unflagplate', Lang:t('commands.unflagplate'), { plateArg }, true, function(source, args) Police.UnflagPlate(source, args[1]) end)
+officerCommand('plateinfo', Lang:t('commands.plateinfo'), { plateArg }, true, function(source, args) Police.PlateInfo(source, args[1]) end)
+
+-- ── Misc ───────────────────────────────────────────────────────────────────
+
+officerCommand('cam', Lang:t('commands.camera'), { { name = 'camid', help = Lang:t('info.camera_id') } }, false, function(source, args)
+    TriggerClientEvent('police:client:ActiveCamera', source, tonumber(args[1]) or 0)
+end)
+
+-- Paying a tow driver or lawyer: from the police account (it used to create the money), to someone
+-- nearby with that job, once per Config.PayCooldown per person
+local function payCommand(name, help, job, amount, successKey, errorKey)
+    Core.Commands.Add(name, help, { { name = 'id', help = Lang:t('info.player_id') } }, true, function(source, args)
+        local P = Core.Functions.GetPlayer(source)
+        local allowed = Police.IsCop(P, true) or (name == 'paylawyer' and P and P.PlayerData.job.name == 'judge')
+        if not allowed then return Police.Notify(source, 'error.on_duty_police_only', 'error') end
+        local T, target = Police.Near(source, args[1], 10.0)
+        if not T then return Police.Notify(source, 'error.none_nearby', 'error') end
+        if T.PlayerData.job.name ~= job then return Police.Notify(source, errorKey, 'error') end
+        if GetResourceState('vanta-banking') ~= 'started' then return Police.Notify(source, 'error.no_banking', 'error') end
+        if not Police.RateLimit(target, 'paid:' .. name, Config.PayCooldown) then return Police.Notify(source, 'error.paid_recently', 'error') end
+        if not exports['vanta-banking']:RemoveMoney(Config.FineAccount, amount, name) then
+            return Police.Notify(source, 'error.no_funds', 'error')
         end
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.rank_license'), 'error')
-    end
-end)
+        T.Functions.AddMoney('bank', amount, 'police-' .. name)
+        Police.Notify(target, 'success.paid', 'success', { amount = amount })
+        Police.Notify(source, successKey, 'primary')
+    end)
+end
+payCommand('paytow', Lang:t('commands.paytow'), 'tow', Config.TowPay, 'info.tow_driver_paid', 'error.not_towdriver')
+payCommand('paylawyer', Lang:t('commands.paylawyer'), 'lawyer', Config.LawyerPay, 'info.paid_lawyer', 'error.not_lawyer')
 
-QBCore.Commands.Add('revokelicense', Lang:t('commands.license_revoke'), { { name = 'id', help = Lang:t('info.player_id') }, { name = 'license', help = Lang:t('info.license_type') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.grade.level >= Config.LicenseRank then
-        if args[2] == 'driver' or args[2] == 'weapon' then
-            local SearchedPlayer = exports['qb-core']:GetPlayer(tonumber(args[1]))
-            if not SearchedPlayer then return end
-            local licenseTable = SearchedPlayer.PlayerData.metadata['licences']
-            if not licenseTable[args[2]] then
-                TriggerClientEvent('QBCore:Notify', src, Lang:t('error.error_license'), 'error')
-                return
-            end
-            licenseTable[args[2]] = false
-            SearchedPlayer.Functions.SetMetaData('licences', licenseTable)
-            TriggerClientEvent('QBCore:Notify', SearchedPlayer.PlayerData.source, Lang:t('error.revoked_license'), 'error')
-            TriggerClientEvent('QBCore:Notify', src, Lang:t('success.revoke_license'), 'success')
-        else
-            TriggerClientEvent('QBCore:Notify', src, Lang:t('error.error_license'), 'error')
-        end
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.rank_revoke'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('takedrivinglicense', Lang:t('commands.drivinglicense'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:SeizeDriverLicense', source)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
--- Objects
-
-QBCore.Commands.Add('spikestrip', Lang:t('commands.place_spike'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:SpawnSpikeStrip', src)
-    end
-end)
-
-QBCore.Commands.Add('pobject', Lang:t('commands.place_object'), { { name = 'type', help = Lang:t('info.poobject_object') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    local type = args[1]:lower()
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        if type == 'cone' then
-            TriggerClientEvent('police:client:spawnCone', src)
-        elseif type == 'barrier' then
-            TriggerClientEvent('police:client:spawnBarrier', src)
-        elseif type == 'roadsign' then
-            TriggerClientEvent('police:client:spawnRoadSign', src)
-        elseif type == 'tent' then
-            TriggerClientEvent('police:client:spawnTent', src)
-        elseif type == 'light' then
-            TriggerClientEvent('police:client:spawnLight', src)
-        elseif type == 'delete' then
-            TriggerClientEvent('police:client:deleteObject', src)
-        end
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
--- Interaction
-
-QBCore.Commands.Add('cuff', Lang:t('commands.cuff_player'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:CuffPlayer', src)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('escort', Lang:t('commands.escort'), {}, false, function(source)
-    local src = source
-    TriggerClientEvent('police:client:EscortPlayer', src)
-end)
-
-QBCore.Commands.Add('callsign', Lang:t('commands.callsign'), { { name = 'name', help = Lang:t('info.callsign_name') } }, false, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    Player.SetMetaData('callsign', table.concat(args, ' '))
-end)
-
-QBCore.Commands.Add('jail', Lang:t('commands.jail_player'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:JailPlayer', src)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('unjail', Lang:t('commands.unjail_player'), { { name = 'id', help = Lang:t('info.player_id') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        local targetId = tonumber(args[1])
-        TriggerClientEvent('prison:client:UnjailPerson', targetId)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('seizecash', Lang:t('commands.seizecash'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:SeizeCash', src)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('sc', Lang:t('commands.softcuff'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:CuffPlayerSoft', src)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('fine', Lang:t('commands.fine'), { { name = 'id', help = Lang:t('info.player_id') }, { name = 'amount', help = Lang:t('info.amount') } }, false, function(source, args)
-    local biller = exports['qb-core']:GetPlayer(source)
-    local billed = exports['qb-core']:GetPlayer(tonumber(args[1]))
-    local amount = tonumber(args[2])
-
-    if biller.PlayerData.job.type ~= 'leo' then
-        TriggerClientEvent('QBCore:Notify', source, Lang:t('error.on_duty_police_only'), 'error')
-        return
-    end
-
-    if not billed then
-        TriggerClientEvent('QBCore:Notify', source, Lang:t('error.not_online'), 'error')
-        return
-    end
-
-    if biller.PlayerData.citizenid == billed.PlayerData.citizenid then
-        TriggerClientEvent('QBCore:Notify', source, Lang:t('error.fine_yourself'), 'error')
-        return
-    end
-
-    if amount <= 0 then
-        TriggerClientEvent('QBCore:Notify', source, Lang:t('error.amount_higher'), 'error')
-        return
-    end
-
-    if billed.Functions.RemoveMoney('bank', amount, 'paid-fine') then
-        TriggerClientEvent('QBCore:Notify', source, Lang:t('info.fine_issued'), 'success')
-        TriggerClientEvent('QBCore:Notify', billed.PlayerData.source, Lang:t('info.received_fine'))
-        exports['qb-banking']:AddMoney(biller.PlayerData.job.name, amount, 'Fine')
-    elseif billed.Functions.RemoveMoney('cash', amount, 'paid-fine') then
-        TriggerClientEvent('QBCore:Notify', source, Lang:t('info.fine_issued'), 'success')
-        TriggerClientEvent('QBCore:Notify', billed.PlayerData.source, Lang:t('info.received_fine'))
-        exports['qb-banking']:AddMoney(biller.PlayerData.job.name, amount, 'Fine')
-    else
-        MySQL.Async.insert('INSERT INTO phone_invoices (citizenid, amount, society, sender, sendercitizenid) VALUES (?, ?, ?, ?, ?)', { billed.PlayerData.citizenid, amount, biller.PlayerData.job.name, biller.PlayerData.charinfo.firstname, biller.PlayerData.citizenid }, function(id)
-            if id then
-                TriggerClientEvent('qb-phone:client:AcceptorDenyInvoice', billed.PlayerData.source, id, biller.PlayerData.charinfo.firstname, biller.PlayerData.job.name, biller.PlayerData.citizenid, amount, GetInvokingResource())
-            end
-        end)
-        TriggerClientEvent('qb-phone:RefreshPhone', billed.PlayerData.source)
-    end
-end)
-
--- Evidence
-
-QBCore.Commands.Add('clearcasings', Lang:t('commands.clear_casign'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('evidence:client:ClearCasingsInArea', src)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('clearblood', Lang:t('commands.clearblood'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('evidence:client:ClearBlooddropsInArea', src)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('takedna', Lang:t('commands.takedna'), { { name = 'id', help = Lang:t('info.player_id') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    local OtherPlayer = exports['qb-core']:GetPlayer(tonumber(args[1]))
-    if not OtherPlayer or Player.PlayerData.job.type ~= 'leo' or not Player.PlayerData.job.onduty then return end
-    if exports['qb-inventory']:RemoveItem(src, 'empty_evidence_bag', 1, false, 'qb-policejob:takedna') then
-        local info = {
-            label = Lang:t('info.dna_sample'),
-            type = 'dna',
-            dnalabel = DnaHash(OtherPlayer.PlayerData.citizenid)
-        }
-        if not exports['qb-inventory']:AddItem(src, 'filled_evidence_bag', 1, false, info, 'qb-policejob:takedna') then return end
-        TriggerClientEvent('qb-inventory:client:ItemBox', src, sharedItems['filled_evidence_bag'], 'add')
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.have_evidence_bag'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('anklet', Lang:t('commands.anklet'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:CheckDistance', src)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('ankletlocation', Lang:t('commands.ankletlocation'), { { name = 'cid', help = Lang:t('info.citizen_id') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        local citizenid = args[1]
-        local Target = QBCore.Functions.GetPlayerByCitizenId(citizenid)
-        if not Target then return end
-        if Target.PlayerData.metadata['tracker'] then
-            TriggerClientEvent('police:client:SendTrackerLocation', Target.PlayerData.source, src)
-        else
-            TriggerClientEvent('QBCore:Notify', src, Lang:t('error.no_anklet'), 'error')
-        end
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
--- Vehicle
-
-QBCore.Commands.Add('depot', Lang:t('commands.depot'), { { name = 'price', help = Lang:t('info.impound_price') } }, false, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:ImpoundVehicle', src, false, tonumber(args[1]))
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('impound', Lang:t('commands.impound'), {}, false, function(source)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:ImpoundVehicle', src, true)
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
--- Misc
-
-QBCore.Commands.Add('cam', Lang:t('commands.camera'), { { name = 'camid', help = Lang:t('info.camera_id') } }, false, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        TriggerClientEvent('police:client:ActiveCamera', src, tonumber(args[1]))
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('paytow', Lang:t('commands.paytow'), { { name = 'id', help = Lang:t('info.player_id') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' and Player.PlayerData.job.onduty then
-        local playerId = tonumber(args[1])
-        local OtherPlayer = exports['qb-core']:GetPlayer(playerId)
-        if OtherPlayer then
-            if OtherPlayer.PlayerData.job.name == 'tow' then
-                OtherPlayer.Functions.AddMoney('bank', 500, 'police-tow-paid')
-                TriggerClientEvent('QBCore:Notify', OtherPlayer.PlayerData.source, Lang:t('success.tow_paid'), 'success')
-                TriggerClientEvent('QBCore:Notify', src, Lang:t('info.tow_driver_paid'))
-            else
-                TriggerClientEvent('QBCore:Notify', src, Lang:t('error.not_towdriver'), 'error')
-            end
-        end
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('paylawyer', Lang:t('commands.paylawyer'), { { name = 'id', help = Lang:t('info.player_id') } }, true, function(source, args)
-    local src = source
-    local Player = exports['qb-core']:GetPlayer(src)
-    if Player.PlayerData.job.type == 'leo' or Player.PlayerData.job.name == 'judge' then
-        local playerId = tonumber(args[1])
-        local OtherPlayer = exports['qb-core']:GetPlayer(playerId)
-        if not OtherPlayer then return end
-        if OtherPlayer.PlayerData.job.name == 'lawyer' then
-            OtherPlayer.Functions.AddMoney('bank', 500, 'police-lawyer-paid')
-            TriggerClientEvent('QBCore:Notify', OtherPlayer.PlayerData.source, Lang:t('success.tow_paid'), 'success')
-            TriggerClientEvent('QBCore:Notify', src, Lang:t('info.paid_lawyer'))
-        else
-            TriggerClientEvent('QBCore:Notify', src, Lang:t('error.not_lawyer'), 'error')
-        end
-    else
-        TriggerClientEvent('QBCore:Notify', src, Lang:t('error.on_duty_police_only'), 'error')
-    end
-end)
-
-QBCore.Commands.Add('911p', Lang:t('commands.police_report'), { { name = 'message', help = Lang:t('commands.message_sent') } }, false, function(source, args)
-    local src = source
-    local message
-    if args[1] then message = table.concat(args, ' ') else message = Lang:t('commands.civilian_call') end
-    local ped = GetPlayerPed(src)
-    local coords = GetEntityCoords(ped)
-    local players = QBCore.Functions.GetQBPlayers()
-    for _, v in pairs(players) do
-        if v and v.PlayerData.job.type == 'leo' and v.PlayerData.job.onduty then
-            local alertData = { title = Lang:t('commands.emergency_call'), coords = { x = coords.x, y = coords.y, z = coords.z }, description = message }
-            TriggerClientEvent('qb-phone:client:addPoliceAlert', v.PlayerData.source, alertData)
-            TriggerClientEvent('police:client:policeAlert', v.PlayerData.source, coords, message)
-        end
-    end
+-- 911 for anyone: rate limited, from where they really are
+Core.Commands.Add('911p', Lang:t('commands.police_report'), { { name = 'message', help = Lang:t('commands.message_sent') } }, false, function(source, args)
+    if not Police.RateLimit(source, 'alert', Config.AlertCooldown) then return Police.Notify(source, 'error.slow_down', 'error') end
+    Police.Alert(Police.Coords(source), Police.Clean(table.concat(args, ' ')) or Lang:t('commands.civilian_call'), Lang:t('commands.emergency_call'))
 end)

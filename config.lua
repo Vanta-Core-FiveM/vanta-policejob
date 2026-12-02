@@ -1,12 +1,118 @@
 Config = {}
-Config.UseTarget = GetConvar('UseTarget', 'false') == 'true'
-Config.MaxSpikes = 5
-Config.HandCuffItem = 'handcuffs'
-Config.LicenseRank = 2
-Config.ArmoryWhitelist = {}
-Config.WhitelistedVehicles = {}
-Config.PoliceHelicopter = 'POLMAV'
-Config.FuelResource = 'LegacyFuel' -- supports any that has a GetFuel() and SetFuel() export
+
+-- ── General ────────────────────────────────────────────────────────────────
+Config.UseTarget = GetConvar('UseTarget', 'true') ~= 'false' and GetResourceState('vanta-target') ~= 'missing' -- vanta-target interactions (on by default; `setr UseTarget false` in server.cfg for [E] prompts)
+Config.Jobs = { police = true }   -- Jobs that count as police (add 'sheriff' etc. here). Checked on the server for every action.
+Config.FuelResources = { 'LegacyFuel', 'cdn-fuel', 'ps-fuel', 'qb-fuel' } -- the first one running fills job vehicles
+
+-- ── Distances (checked on the server) ──────────────────────────────────────
+Config.InteractDistance = 2.5     -- cuff, escort, search, seize, jail, bill, anklet, DNA, fingerprint
+Config.VehicleDistance = 5.0      -- putting someone in or taking them out of a vehicle, impounding
+Config.LocationDistance = 3.0     -- duty, stash, trash, evidence lockers, armory, fingerprint scanner
+Config.GarageDistance = 10.0      -- garage, helipad and impound spots
+Config.EvidenceDistance = 2.5     -- picking up a casing, blood drop or fingerprint
+Config.ClearEvidenceRadius = 10.0 -- /clearcasings and /clearblood clear this far around you
+
+-- ── Restraints ─────────────────────────────────────────────────────────────
+Config.HandCuffItem = 'handcuffs'  -- Needed for a hard cuff (/cuff), and by anyone who isn't on-duty police to cuff at all
+Config.CiviliansCanCuff = true     -- Anyone with handcuffs can cuff someone who has their hands up or is down
+Config.SearchStates = { cuffed = true, handsup = true, down = true } -- What a person must be for police to search them or seize their cash
+Config.AnkletNeedsCuffs = true     -- Only put an anklet on (or take one off) someone who is cuffed
+
+-- ── Ranks ──────────────────────────────────────────────────────────────────
+Config.LicenseRank = 2             -- Grade needed to grant or revoke licenses
+Config.Licenses = { 'driver', 'weapon' } -- License types that can be granted or revoked
+Config.ImpoundRank = 0             -- Grade needed to impound (/impound, /depot) and release impounded vehicles
+Config.HelicopterRank = 0          -- Grade needed to take the helicopter
+
+-- ── Jail, fines, payments ──────────────────────────────────────────────────
+Config.MaxJailTime = 120           -- Most months (minutes) one sentence can be
+Config.JailNeedsCuffs = true       -- The person must be cuffed to be jailed
+Config.MaxFine = 50000             -- Most a single fine from the fine menu can be (sent as a vanta-banking fine)
+Config.FineAccount = 'police'      -- vanta-banking account fines are paid into
+Config.MaxDepotPrice = 10000       -- Most a /depot price can be
+Config.TowPay = 500                -- /paytow amount (paid from the police account in vanta-banking)
+Config.LawyerPay = 500             -- /paylawyer amount (paid from the police account in vanta-banking)
+Config.PayCooldown = 600           -- Seconds before the same tow driver or lawyer can be paid again
+
+-- ── Alerts ─────────────────────────────────────────────────────────────────
+Config.AlertCooldown = 30          -- Seconds between alerts one player can send (/911p, police:server:policeAlert, panic button)
+Config.ServerAlertCooldown = 5     -- Seconds between alerts other resources raise about the same player
+Config.MaxAlertLength = 150        -- Longest alert text
+
+-- ── Objects, spikes, timed actions ─────────────────────────────────────────
+Config.MaxSpikes = 5               -- Spike strips one officer can have out
+Config.SpikeItem = nil             -- Item a spike strip uses up (e.g. 'spikestrip'); nil: none needed
+Config.MaxObjects = 10             -- Cones, barriers... one officer can have out
+Config.PlaceTime = 2500            -- Milliseconds to place or remove an object
+Config.ClearTime = 5000            -- Milliseconds to clear casings or blood
+Config.ImpoundTime = 5000          -- Milliseconds to impound a vehicle
+Config.RobTime = { 5000, 7000 }    -- Milliseconds to rob someone (picked by the server)
+Config.MaxEvidence = 300           -- Most casings / blood drops / fingerprints kept at once (the oldest go first)
+
+Config.Objects = {
+    cone = { model = `prop_roadcone02a`, freeze = false },
+    barrier = { model = `prop_barrier_work06a`, freeze = true },
+    roadsign = { model = `prop_snow_sign_road_06g`, freeze = true },
+    tent = { model = `prop_gazebo_03`, freeze = true },
+    light = { model = `prop_worklight_03b`, freeze = true },
+}
+Config.SpikeModel = `p_ld_stinger_s`
+
+-- ── Vehicles ───────────────────────────────────────────────────────────────
+Config.PoliceHelicopter = 'polmav'
+Config.PlatePrefix = 'LSPD'        -- Job vehicle plates: prefix + 4 digits (8 characters at most)
+Config.HeliPlatePrefix = 'ZULU'
+
+-- Put in the trunk of every police car taken from the garage (needs vanta-inventory)
+Config.CarItems = {
+    { name = 'heavyarmor', amount = 2 },
+    { name = 'empty_evidence_bag', amount = 10 },
+    { name = 'police_stormram', amount = 1 },
+}
+Config.TrunkSize = { maxweight = 120000, slots = 40 }
+
+Config.AuthorizedVehicles = {
+    -- Grade 0 and higher
+    [0] = {
+        police = 'Police Car 1',
+        police2 = 'Police Car 2',
+        police3 = 'Police Car 3',
+        police4 = 'Police Car 4',
+        policeb = 'Police Car 5',
+        policet = 'Police Car 6',
+        sheriff = 'Sheriff Car 1',
+        sheriff2 = 'Sheriff Car 2',
+    },
+}
+
+-- Extras and livery per model (applied by the client that takes the vehicle out)
+Config.VehicleSettings = {
+    -- police = { extras = { ['1'] = true, ['2'] = false }, livery = 1 },
+}
+
+-- ── Armory: a vanta-inventory shop; every purchase checks job, duty, grade and place on the server ──
+Config.ArmoryWhitelist = {}        -- Citizen IDs allowed to use the armory; empty: every officer
+Config.Armory = {
+    { name = 'weapon_pistol', price = 0, amount = 250, grade = 0 },
+    { name = 'weapon_stungun', price = 0, amount = 250, grade = 0 },
+    { name = 'weapon_nightstick', price = 0, amount = 250, grade = 0 },
+    { name = 'weapon_flashlight', price = 0, amount = 250, grade = 0 },
+    { name = 'pistol_ammo', price = 0, amount = 1000, grade = 0 },
+    { name = 'handcuffs', price = 0, amount = 250, grade = 0 },
+    { name = 'empty_evidence_bag', price = 0, amount = 1000, grade = 0 },
+    { name = 'radio', price = 0, amount = 250, grade = 0 },
+    { name = 'ifaks', price = 0, amount = 250, grade = 0 },
+    { name = 'bandage', price = 0, amount = 250, grade = 0 },
+    { name = 'armor', price = 0, amount = 250, grade = 0 },
+    { name = 'heavyarmor', price = 0, amount = 250, grade = 1 },
+    { name = 'weapon_pumpshotgun', price = 0, amount = 100, grade = 1 },
+    { name = 'shotgun_ammo', price = 0, amount = 500, grade = 1 },
+    { name = 'weapon_smg', price = 0, amount = 100, grade = 2 },
+    { name = 'smg_ammo', price = 0, amount = 500, grade = 2 },
+    { name = 'weapon_carbinerifle', price = 0, amount = 100, grade = 3 },
+    { name = 'rifle_ammo', price = 0, amount = 500, grade = 3 },
+}
 
 Config.AmmoLabels = {
     AMMO_PISTOL = '9x19mm parabellum bullet',
@@ -17,14 +123,8 @@ Config.AmmoLabels = {
     AMMO_SNIPER = 'Large caliber bullet',
 }
 
-Config.Objects = {
-    cone = { model = `prop_roadcone02a`, freeze = false },
-    barrier = { model = `prop_barrier_work06a`, freeze = true },
-    roadsign = { model = `prop_snow_sign_road_06g`, freeze = true },
-    tent = { model = `prop_gazebo_03`, freeze = true },
-    light = { model = `prop_worklight_03b`, freeze = true },
-}
-
+-- ── Locations ──────────────────────────────────────────────────────────────
+Config.EvidenceDrawers = 999       -- Drawers per evidence locker
 Config.Locations = {
     duty = {
         vector3(440.085, -974.924, 30.689),
@@ -39,12 +139,15 @@ Config.Locations = {
         vector3(453.075, -980.124, 30.889),
     },
     impound = {
-        vector3(436.68, -1007.42, 27.32),
-        vector3(-436.14, 5982.63, 31.34),
+        vector4(436.68, -1007.42, 27.32, 180.0),
+        vector4(-436.14, 5982.63, 31.34, 136.0),
     },
     helicopter = {
         vector4(449.168, -981.325, 43.691, 87.234),
         vector4(-475.43, 5988.353, 31.716, 31.34),
+    },
+    armory = {
+        vector3(462.23, -981.12, 30.68),
     },
     trash = {
         vector3(439.0907, -976.746, 30.776),
@@ -58,11 +161,12 @@ Config.Locations = {
         vector3(455.1456, -985.462, 30.689),
     },
     stations = {
-        { label = 'Police Station',        coords = vector4(428.23, -984.28, 29.76, 3.5) },
-        { label = 'Prison',                coords = vector4(1845.903, 2585.873, 45.672, 272.249) },
+        { label = 'Police Station', coords = vector4(428.23, -984.28, 29.76, 3.5) },
+        { label = 'Prison', coords = vector4(1845.903, 2585.873, 45.672, 272.249) },
         { label = 'Police Station Paleto', coords = vector4(-451.55, 6014.25, 31.716, 223.81) },
     },
 }
+
 
 Config.SecurityCameras = {
     hideradar = false,
@@ -104,7 +208,7 @@ Config.SecurityCameras = {
     },
 }
 
-Config.EnableRadars = true -- alerts for flagged plates
+Config.EnableRadars = true -- Plate readers: a flagged plate driving past one alerts the police (worked out by the server)
 Config.Radars = {
     vector3(1051.42, 331.11, 84.00),
     vector3(544.43, -373.24, 33.14),
@@ -115,63 +219,4 @@ Config.Radars = {
     vector3(114.83, -797.89, 30.97),
     vector3(74.33, -163.30, 54.67),
     vector3(28.19, -971.05, 28.96),
-}
-
-Config.CarItems = {
-    [1] = { name = 'heavyarmor', amount = 2, info = {}, type = 'item', slot = 1, },
-    [2] = { name = 'empty_evidence_bag', amount = 10, info = {}, type = 'item', slot = 2, },
-    [3] = { name = 'police_stormram', amount = 1, info = {}, type = 'item', slot = 3, },
-}
-
-Config.AuthorizedVehicles = {
-    -- Grade 0 and higher
-    [0] = {
-        police = 'Police Car 1',
-        police2 = 'Police Car 2',
-        police3 = 'Police Car 3',
-        police4 = 'Police Car 4',
-        policeb = 'Police Car 5',
-        policet = 'Police Car 6',
-        sheriff = 'Sheriff Car 1',
-        sheriff2 = 'Sheriff Car 2',
-    },
-}
-
-Config.VehicleSettings = {
-    ['car1'] = {          --- Model name
-        ['extras'] = {
-            ['1'] = true, -- on/off
-            ['2'] = true,
-            ['3'] = true,
-            ['4'] = true,
-            ['5'] = true,
-            ['6'] = true,
-            ['7'] = true,
-            ['8'] = true,
-            ['9'] = true,
-            ['10'] = true,
-            ['11'] = true,
-            ['12'] = true,
-            ['13'] = true,
-        },
-        ['livery'] = 1,
-    },
-    ['car2'] = {
-        ['extras'] = {
-            ['1'] = true,
-            ['2'] = true,
-            ['3'] = true,
-            ['4'] = true,
-            ['5'] = true,
-            ['6'] = true,
-            ['7'] = true,
-            ['8'] = true,
-            ['9'] = true,
-            ['10'] = true,
-            ['11'] = true,
-            ['12'] = true,
-            ['13'] = true,
-        },
-        ['livery'] = 1,
-    }
 }

@@ -1,447 +1,265 @@
--- Variables
-local isEscorting = false
+-- Interactions on the client: picking the closest person, the animations, and what being cuffed or
+-- escorted feels like. Whether anything is allowed is decided by the server; the cuff state comes from it.
 
--- Functions
-exports('IsHandcuffed', function()
-    return isHandcuffed
-end)
+isHandcuffed = false
+isEscorted = false
+local cuffType = 16
+local isCarrying = false
 
-local function loadAnimDict(dict) -- interactions, job,
-    while (not HasAnimDictLoaded(dict)) do
-        RequestAnimDict(dict)
-        Wait(10)
-    end
+exports('IsHandcuffed', function() return isHandcuffed end)
+
+local function closestId(maxDistance)
+    local _, serverId = Util.ClosestPlayer(maxDistance or Config.InteractDistance)
+    if not serverId then Util.Notify(Lang:t('error.none_nearby'), 'error') end
+    return serverId
 end
 
-local function IsTargetDead(playerId)
-    local retval = false
-    local hasReturned = false
-    QBCore.Functions.TriggerCallback('police:server:isPlayerDead', function(result)
-        retval = result
-        hasReturned = true
-    end, playerId)
-    while not hasReturned do
-        Wait(10)
-    end
-    return retval
-end
-
-local function HandCuffAnimation()
+local function cuffAnimation()
     local ped = PlayerPedId()
-    if isHandcuffed == true then
-        TriggerServerEvent('InteractSound_SV:PlayOnSource', 'Cuff', 0.2)
-    else
-        TriggerServerEvent('InteractSound_SV:PlayOnSource', 'Uncuff', 0.2)
-    end
-
-    loadAnimDict('mp_arrest_paired')
-    Wait(100)
-    TaskPlayAnim(ped, 'mp_arrest_paired', 'cop_p2_back_right', 3.0, 3.0, -1, 48, 0, 0, 0, 0)
+    if not Util.LoadAnimDict('mp_arrest_paired') then return end
+    TaskPlayAnim(ped, 'mp_arrest_paired', 'cop_p2_back_right', 3.0, 3.0, -1, 48, 0, false, false, false)
     TriggerServerEvent('InteractSound_SV:PlayOnSource', 'Cuff', 0.2)
     Wait(3500)
-    TaskPlayAnim(ped, 'mp_arrest_paired', 'exit', 3.0, 3.0, -1, 48, 0, 0, 0, 0)
+    TaskPlayAnim(ped, 'mp_arrest_paired', 'exit', 3.0, 3.0, -1, 48, 0, false, false, false)
 end
+RegisterNetEvent('police:client:CuffAnimation', function() CreateThread(cuffAnimation) end)
 
-local function GetCuffedAnimation(playerId)
+-- ── Being cuffed (the server says so) ──────────────────────────────────────
+
+local function applyCuffs(state, by, soft)
     local ped = PlayerPedId()
-    local cuffer = GetPlayerPed(GetPlayerFromServerId(playerId))
-    local heading = GetEntityHeading(cuffer)
-    TriggerServerEvent('InteractSound_SV:PlayOnSource', 'Cuff', 0.2)
-    loadAnimDict('mp_arrest_paired')
-    SetEntityCoords(ped, GetOffsetFromEntityInWorldCoords(cuffer, 0.0, 0.45, 0.0))
-
-    Wait(100)
-    SetEntityHeading(ped, heading)
-    TaskPlayAnim(ped, 'mp_arrest_paired', 'crook_p2_back_right', 3.0, 3.0, -1, 32, 0, 0, 0, 0, true, true, true)
-    Wait(2500)
-end
-
--- Events
-RegisterNetEvent('police:client:SetOutVehicle', function()
-    local ped = PlayerPedId()
-    if IsPedInAnyVehicle(ped, false) then
-        local vehicle = GetVehiclePedIsIn(ped, false)
-        TaskLeaveVehicle(ped, vehicle, 16)
-    end
-end)
-
-RegisterNetEvent('police:client:PutInVehicle', function()
-    local ped = PlayerPedId()
-    if isHandcuffed or isEscorted then
-        local vehicle = QBCore.Functions.GetClosestVehicle()
-        if DoesEntityExist(vehicle) then
-            for i = GetVehicleMaxNumberOfPassengers(vehicle), 0, -1 do
-                if IsVehicleSeatFree(vehicle, i) then
-                    isEscorted = false
-                    TriggerEvent('hospital:client:isEscorted', isEscorted)
-                    ClearPedTasks(ped)
-                    DetachEntity(ped, true, false)
-
-                    Wait(100)
-                    SetPedIntoVehicle(ped, vehicle, i)
-                    return
-                end
-            end
+    if state then
+        isHandcuffed = true
+        cuffType = soft and 49 or 16
+        ClearPedTasksImmediately(ped)
+        SetCurrentPedWeapon(ped, `WEAPON_UNARMED`, true)
+        local cuffer = by and GetPlayerFromServerId(by) or -1
+        if cuffer ~= -1 and Util.LoadAnimDict('mp_arrest_paired') then
+            local cop = GetPlayerPed(cuffer)
+            SetEntityCoords(ped, GetOffsetFromEntityInWorldCoords(cop, 0.0, 0.45, 0.0), false, false, false, false)
+            SetEntityHeading(ped, GetEntityHeading(cop))
+            TaskPlayAnim(ped, 'mp_arrest_paired', 'crook_p2_back_right', 3.0, 3.0, -1, 32, 0, false, false, false)
+            Wait(2500)
         end
+        Util.Notify(Lang:t(soft and 'info.cuffed_walk' or 'info.cuff'), 'primary')
+    else
+        isHandcuffed = false
+        isEscorted = false
+        TriggerEvent('hospital:client:isEscorted', false)
+        DetachEntity(ped, true, false)
+        ClearPedTasksImmediately(ped)
+        TriggerServerEvent('InteractSound_SV:PlayOnSource', 'Uncuff', 0.2)
     end
+end
+
+RegisterNetEvent('vanta-policejob:client:SetCuffed', function(state, by, soft)
+    CreateThread(function() applyCuffs(state == true, by, soft == true) end)
 end)
 
-RegisterNetEvent('police:client:SeizeCash', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        TriggerServerEvent('police:server:SeizeCash', playerId)
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
+-- Still cuffed after a relog (the server kept it)
+local function loadCuffState()
+    local cuffed, soft = Core.Functions.TriggerCallback('vanta-policejob:server:CuffState')
+    if cuffed then applyCuffs(true, nil, soft) else isHandcuffed = false end
+end
+RegisterNetEvent('Vanta:Client:OnPlayerLoaded', function() SetTimeout(2000, loadCuffState) end)
+AddEventHandler('onClientResourceStart', function(resource)
+    if resource == GetCurrentResourceName() and LocalPlayer.state.isLoggedIn then CreateThread(loadCuffState) end
+end)
+RegisterNetEvent('Vanta:Client:OnPlayerUnload', function()
+    isHandcuffed, isEscorted = false, false
+    DetachEntity(PlayerPedId(), true, false)
 end)
 
-RegisterNetEvent('police:client:SeizeDriverLicense', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        TriggerServerEvent('police:server:SeizeDriverLicense', playerId)
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
-end)
+-- ── Asking the server ──────────────────────────────────────────────────────
+
+local function cuffClosest(soft)
+    if IsPedRagdoll(PlayerPedId()) or isHandcuffed then return end
+    local id = closestId(1.5)
+    if id then TriggerServerEvent('police:server:CuffPlayer', id, soft) end
+end
+RegisterNetEvent('police:client:CuffPlayer', function() cuffClosest(false) end)
+RegisterNetEvent('police:client:CuffPlayerSoft', function() cuffClosest(true) end)
+
+local function simple(event, serverEvent, distance)
+    RegisterNetEvent(event, function()
+        if isHandcuffed or isEscorted then return end
+        local id = closestId(distance)
+        if id then TriggerServerEvent(serverEvent, id) end
+    end)
+end
+simple('police:client:EscortPlayer', 'police:server:EscortPlayer')
+simple('police:client:KidnapPlayer', 'police:server:KidnapPlayer')
+simple('police:client:PutPlayerInVehicle', 'police:server:PutPlayerInVehicle', Config.VehicleDistance)
+simple('police:client:SetPlayerOutVehicle', 'police:server:SetPlayerOutVehicle', Config.VehicleDistance)
+simple('police:client:SearchPlayer', 'police:server:SearchPlayer')
+simple('police:client:SeizeCash', 'police:server:SeizeCash')
+simple('police:client:SeizeDriverLicense', 'police:server:SeizeDriverLicense')
+simple('police:client:CheckDistance', 'police:server:SetTracker')
 
 RegisterNetEvent('police:client:RobPlayer', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    local ped = PlayerPedId()
-    if player ~= -1 and distance < 2.5 then
-        local playerPed = GetPlayerPed(player)
-        local playerId = GetPlayerServerId(player)
-        if IsEntityPlayingAnim(playerPed, 'missminuteman_1ig_2', 'handsup_base', 3) or IsEntityPlayingAnim(playerPed, 'mp_arresting', 'idle', 3) or IsTargetDead(playerId) then
-            QBCore.Functions.Progressbar('robbing_player', Lang:t('progressbar.robbing'), math.random(5000, 7000), false, true, {
-                disableMovement = true,
-                disableCarMovement = true,
-                disableMouse = false,
-                disableCombat = true,
-            }, {
-                animDict = 'random@shop_robbery',
-                anim = 'robbery_action_b',
-                flags = 16,
-            }, {}, {}, function()
-                local plyCoords = GetEntityCoords(playerPed)
-                local pos = GetEntityCoords(ped)
-                if #(pos - plyCoords) < 2.5 then
-                    TriggerServerEvent('police:server:RobPlayer', playerId)
-                else
-                    QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-                end
-            end)
-        end
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
+    if isHandcuffed or isEscorted then return end
+    local id = closestId()
+    if id then RunTimed('rob', { target = id }, Lang:t('progressbar.robbing'), { dict = 'random@shop_robbery', clip = 'robbery_action_b', flags = 16 }) end
 end)
 
 RegisterNetEvent('police:client:JailPlayer', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        local dialog = exports['qb-input']:ShowInput({
-            header = Lang:t('info.jail_time_input'),
-            submitText = Lang:t('info.submit'),
-            inputs = {
-                {
-                    text = Lang:t('info.time_months'),
-                    name = 'jailtime',
-                    type = 'number',
-                    isRequired = true
-                }
-            }
-        })
-        if tonumber(dialog['jailtime']) > 0 then
-            TriggerServerEvent('police:server:JailPlayer', playerId, tonumber(dialog['jailtime']))
-        else
-            QBCore.Functions.Notify(Lang:t('error.time_higher'), 'error')
-        end
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
+    local id = closestId()
+    if not id then return end
+    OpenInput({ title = Lang:t('info.jail_time_input'), label = Lang:t('info.time_months'), type = 'number', min = 1, max = Config.MaxJailTime, submit = Lang:t('info.submit') }, function(value)
+        local minutes = tonumber(value)
+        if not minutes or minutes < 1 then return Util.Notify(Lang:t('error.time_higher'), 'error') end
+        TriggerServerEvent('police:server:JailPlayer', id, math.floor(minutes))
+    end)
 end)
 
 RegisterNetEvent('police:client:BillPlayer', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        local dialog = exports['qb-input']:ShowInput({
-            header = Lang:t('info.bill'),
-            submitText = Lang:t('info.submit'),
-            inputs = {
-                {
-                    text = Lang:t('info.amount'),
-                    name = 'bill',
-                    type = 'number',
-                    isRequired = true
-                }
-            }
-        })
-        if tonumber(dialog['bill']) > 0 then
-            TriggerServerEvent('police:server:BillPlayer', playerId, tonumber(dialog['bill']))
-        else
-            QBCore.Functions.Notify(Lang:t('error.amount_higher'), 'error')
-        end
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
-end)
-
-RegisterNetEvent('police:client:PutPlayerInVehicle', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        if not isHandcuffed and not isEscorted then
-            TriggerServerEvent('police:server:PutPlayerInVehicle', playerId)
-        end
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
-end)
-
-RegisterNetEvent('police:client:SetPlayerOutVehicle', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        if not isHandcuffed and not isEscorted then
-            TriggerServerEvent('police:server:SetPlayerOutVehicle', playerId)
-        end
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
-end)
-
-RegisterNetEvent('police:client:EscortPlayer', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        if not isHandcuffed and not isEscorted then
-            TriggerServerEvent('police:server:EscortPlayer', playerId)
-        end
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
-end)
-
-RegisterNetEvent('police:client:KidnapPlayer', function()
-    local player, distance = QBCore.Functions.GetClosestPlayer()
-    if player ~= -1 and distance < 2.5 then
-        local playerId = GetPlayerServerId(player)
-        if not IsPedInAnyVehicle(GetPlayerPed(player)) then
-            if not isHandcuffed and not isEscorted then
-                TriggerServerEvent('police:server:KidnapPlayer', playerId)
-            end
-        end
-    else
-        QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-    end
-end)
-
-RegisterNetEvent('police:client:CuffPlayerSoft', function()
-    if not IsPedRagdoll(PlayerPedId()) then
-        local player, distance = QBCore.Functions.GetClosestPlayer()
-        if player ~= -1 and distance < 1.5 then
-            local playerId = GetPlayerServerId(player)
-            if not IsPedInAnyVehicle(GetPlayerPed(player)) and not IsPedInAnyVehicle(PlayerPedId()) then
-                TriggerServerEvent('police:server:CuffPlayer', playerId, true)
-                HandCuffAnimation()
-            else
-                QBCore.Functions.Notify(Lang:t('error.vehicle_cuff'), 'error')
-            end
-        else
-            QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-        end
-    else
-        Wait(2000)
-    end
-end)
-
-RegisterNetEvent('police:client:CuffPlayer', function()
-    if not IsPedRagdoll(PlayerPedId()) then
-        local player, distance = QBCore.Functions.GetClosestPlayer()
-        if player ~= -1 and distance < 1.5 then
-            local result = QBCore.Functions.HasItem(Config.HandCuffItem)
-            if result then
-                local playerId = GetPlayerServerId(player)
-                if not IsPedInAnyVehicle(GetPlayerPed(player)) and not IsPedInAnyVehicle(PlayerPedId()) then
-                    TriggerServerEvent('police:server:CuffPlayer', playerId, false)
-                    HandCuffAnimation()
-                else
-                    QBCore.Functions.Notify(Lang:t('error.vehicle_cuff'), 'error')
-                end
-            else
-                QBCore.Functions.Notify(Lang:t('error.no_cuff'), 'error')
-            end
-        else
-            QBCore.Functions.Notify(Lang:t('error.none_nearby'), 'error')
-        end
-    else
-        Wait(2000)
-    end
-end)
-
-RegisterNetEvent('police:client:GetEscorted', function(playerId)
-    local ped = PlayerPedId()
-    QBCore.Functions.GetPlayerData(function(PlayerData)
-        if PlayerData.metadata['isdead'] or isHandcuffed or PlayerData.metadata['inlaststand'] then
-            if not isEscorted then
-                isEscorted = true
-                local dragger = GetPlayerPed(GetPlayerFromServerId(playerId))
-                SetEntityCoords(ped, GetOffsetFromEntityInWorldCoords(dragger, 0.0, 0.45, 0.0))
-                AttachEntityToEntity(ped, dragger, 11816, 0.45, 0.45, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, true)
-            else
-                isEscorted = false
-                DetachEntity(ped, true, false)
-            end
-            TriggerEvent('hospital:client:isEscorted', isEscorted)
-        end
+    local id = closestId()
+    if not id then return end
+    OpenInput({ title = Lang:t('info.bill'), label = Lang:t('info.amount'), type = 'number', min = 1, max = Config.MaxFine, submit = Lang:t('info.submit') }, function(value)
+        local amount = tonumber(value)
+        if not amount or amount < 1 then return Util.Notify(Lang:t('error.amount_higher'), 'error') end
+        TriggerServerEvent('police:server:BillPlayer', id, math.floor(amount))
     end)
+end)
+
+-- ── Timed actions: the server starts the clock, the bar runs here, the server finishes it ──
+
+--- Runs a server-timed action: asks to start, shows the progress bar, reports the finish.
+function RunTimed(kind, args, label, anim, onDone)
+    local res = Core.Functions.TriggerCallback('vanta-policejob:server:Start', kind, args)
+    if not res or res.error then return Util.Notify(Lang:t('error.' .. ((res and res.error) or 'not_allowed')), 'error') end
+    Util.Progress({ name = 'police_' .. kind, label = label, duration = res.duration, anim = anim, disableMovement = true, disableCarMovement = true }, function()
+        TriggerServerEvent('vanta-policejob:server:Finish', kind, true)
+        if onDone then onDone() end
+    end, function()
+        TriggerServerEvent('vanta-policejob:server:Finish', kind, false)
+        Util.Notify(Lang:t('error.canceled'), 'error')
+    end)
+end
+
+-- ── Vehicles (on the person being put in or taken out) ─────────────────────
+
+RegisterNetEvent('police:client:PutInVehicle', function(netId)
+    local ped = PlayerPedId()
+    local vehicle = NetworkDoesNetworkIdExist(netId) and NetToVeh(netId) or 0
+    if vehicle == 0 or not DoesEntityExist(vehicle) then return end
+    for seat = GetVehicleMaxNumberOfPassengers(vehicle) - 1, 0, -1 do
+        if IsVehicleSeatFree(vehicle, seat) then
+            isEscorted = false
+            TriggerEvent('hospital:client:isEscorted', false)
+            ClearPedTasks(ped)
+            DetachEntity(ped, true, false)
+            Wait(100)
+            SetPedIntoVehicle(ped, vehicle, seat)
+            return
+        end
+    end
+end)
+
+RegisterNetEvent('police:client:SetOutVehicle', function()
+    local ped = PlayerPedId()
+    if IsPedInAnyVehicle(ped, false) then TaskLeaveVehicle(ped, GetVehiclePedIsIn(ped, false), 16) end
+end)
+
+-- ── Being escorted or carried ──────────────────────────────────────────────
+
+RegisterNetEvent('police:client:GetEscorted', function(dragger)
+    local ped = PlayerPedId()
+    local player = GetPlayerFromServerId(dragger)
+    if player == -1 then return end
+    isEscorted = true
+    local cop = GetPlayerPed(player)
+    SetEntityCoords(ped, GetOffsetFromEntityInWorldCoords(cop, 0.0, 0.45, 0.0), false, false, false, false)
+    AttachEntityToEntity(ped, cop, 11816, 0.45, 0.45, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, true)
+    TriggerEvent('hospital:client:isEscorted', true)
+end)
+
+RegisterNetEvent('police:client:GetKidnappedTarget', function(dragger)
+    local ped = PlayerPedId()
+    local player = GetPlayerFromServerId(dragger)
+    if player == -1 then return end
+    isEscorted = true
+    AttachEntityToEntity(ped, GetPlayerPed(player), 0, 0.27, 0.15, 0.63, 0.5, 0.5, 0.0, false, false, false, false, 2, false)
+    if Util.LoadAnimDict('nm') then TaskPlayAnim(ped, 'nm', 'firemans_carry', 8.0, -8.0, 100000, 33, 0, false, false, false) end
+    TriggerEvent('hospital:client:isEscorted', true)
 end)
 
 RegisterNetEvent('police:client:DeEscort', function()
     isEscorted = false
-    TriggerEvent('hospital:client:isEscorted', isEscorted)
+    TriggerEvent('hospital:client:isEscorted', false)
     DetachEntity(PlayerPedId(), true, false)
+    if not isHandcuffed then ClearPedTasks(PlayerPedId()) end
 end)
 
-RegisterNetEvent('police:client:GetKidnappedTarget', function(playerId)
+RegisterNetEvent('vanta-policejob:client:SetCarrying', function(state)
     local ped = PlayerPedId()
-    QBCore.Functions.GetPlayerData(function(PlayerData)
-        if PlayerData.metadata['isdead'] or PlayerData.metadata['inlaststand'] or isHandcuffed then
-            if not isEscorted then
-                isEscorted = true
-                local dragger = GetPlayerPed(GetPlayerFromServerId(playerId))
-                RequestAnimDict('nm')
-
-                while not HasAnimDictLoaded('nm') do
-                    Wait(10)
-                end
-                AttachEntityToEntity(ped, dragger, 0, 0.27, 0.15, 0.63, 0.5, 0.5, 0.0, false, false, false, false, 2, false)
-                TaskPlayAnim(ped, 'nm', 'firemans_carry', 8.0, -8.0, 100000, 33, 0, false, false, false)
-            else
-                isEscorted = false
-                DetachEntity(ped, true, false)
-                ClearPedTasksImmediately(ped)
-            end
-            TriggerEvent('hospital:client:isEscorted', isEscorted)
-        end
-    end)
-end)
-
-RegisterNetEvent('police:client:GetKidnappedDragger', function()
-    QBCore.Functions.GetPlayerData(function(_)
-        if not isEscorting then
-            local dragger = PlayerPedId()
-            RequestAnimDict('missfinale_c2mcs_1')
-
-            while not HasAnimDictLoaded('missfinale_c2mcs_1') do
-                Wait(10)
-            end
-            TaskPlayAnim(dragger, 'missfinale_c2mcs_1', 'fin_c2_mcs_1_camman', 8.0, -8.0, 100000, 49, 0, false, false, false)
-            isEscorting = true
-        else
-            local dragger = PlayerPedId()
-            ClearPedSecondaryTask(dragger)
-            ClearPedTasksImmediately(dragger)
-            isEscorting = false
-        end
-        TriggerEvent('hospital:client:SetEscortingState', isEscorting)
-        TriggerEvent('qb-kidnapping:client:SetKidnapping', isEscorting)
-    end)
-end)
-
-RegisterNetEvent('police:client:GetCuffed', function(playerId, isSoftcuff)
-    local ped = PlayerPedId()
-    if not isHandcuffed then
-        isHandcuffed = true
-        TriggerServerEvent('police:server:SetHandcuffStatus', true)
-        ClearPedTasksImmediately(ped)
-        if GetSelectedPedWeapon(ped) ~= `WEAPON_UNARMED` then
-            SetCurrentPedWeapon(ped, `WEAPON_UNARMED`, true)
-        end
-        if not isSoftcuff then
-            cuffType = 16
-            GetCuffedAnimation(playerId)
-            QBCore.Functions.Notify(Lang:t('info.cuff'), 'primary')
-        else
-            cuffType = 49
-            GetCuffedAnimation(playerId)
-            QBCore.Functions.Notify(Lang:t('info.cuffed_walk'), 'primary')
+    isCarrying = state == true
+    if isCarrying then
+        if Util.LoadAnimDict('missfinale_c2mcs_1') then
+            TaskPlayAnim(ped, 'missfinale_c2mcs_1', 'fin_c2_mcs_1_camman', 8.0, -8.0, 100000, 49, 0, false, false, false)
         end
     else
-        isHandcuffed = false
-        isEscorted = false
-        TriggerEvent('hospital:client:isEscorted', isEscorted)
-        DetachEntity(ped, true, false)
-        TriggerServerEvent('police:server:SetHandcuffStatus', false)
-        ClearPedTasksImmediately(ped)
-        TriggerServerEvent('InteractSound_SV:PlayOnSource', 'Uncuff', 0.2)
-        QBCore.Functions.Notify(Lang:t('success.uncuffed'), 'success')
+        ClearPedSecondaryTask(ped)
+        ClearPedTasks(ped)
+    end
+    TriggerEvent('hospital:client:SetEscortingState', isCarrying)
+end)
+
+-- ── Restrictions while cuffed or escorted (the server also refuses actions from them) ──
+
+CreateThread(function()
+    while true do
+        if isEscorted then
+            DisableAllControlActions(0)
+            for _, c in ipairs({ 1, 2, 245, 38, 322, 249, 46 }) do EnableControlAction(0, c, true) end
+        end
+        if isHandcuffed then
+            for _, c in ipairs({ 24, 257, 25, 263, 45, 22, 44, 37, 23, 288, 289, 170, 167, 26, 73, 59, 71, 72, 264, 140, 141, 142, 143, 75 }) do
+                DisableControlAction(0, c, true)
+            end
+            DisableControlAction(2, 199, true)
+            DisableControlAction(2, 36, true)
+            DisableControlAction(27, 75, true)
+            local ped = PlayerPedId()
+            local meta = (Core.Functions.GetPlayerData() or {}).metadata or {}
+            if not IsEntityPlayingAnim(ped, 'mp_arresting', 'idle', 3) and not IsEntityPlayingAnim(ped, 'mp_arrest_paired', 'crook_p2_back_right', 3)
+                and not meta.isdead and not meta.inlaststand and Util.LoadAnimDict('mp_arresting') then
+                TaskPlayAnim(ped, 'mp_arresting', 'idle', 8.0, -8, -1, cuffType, 0, false, false, false)
+            end
+        end
+        Wait((isHandcuffed or isEscorted) and 0 or 500)
     end
 end)
 
--- Threads
+-- ── Target options on players (police on duty) ─────────────────────────────
+
+local function serverIdOf(entity)
+    local player = NetworkGetPlayerIndexFromPed(entity)
+    return player ~= -1 and GetPlayerServerId(player) or nil
+end
+
 CreateThread(function()
-    while true do
-        Wait(1)
-        if isEscorted then
-            DisableAllControlActions(0)
-            EnableControlAction(0, 1, true)
-            EnableControlAction(0, 2, true)
-            EnableControlAction(0, 245, true)
-            EnableControlAction(0, 38, true)
-            EnableControlAction(0, 322, true)
-            EnableControlAction(0, 249, true)
-            EnableControlAction(0, 46, true)
-        end
-
-        if isHandcuffed then
-            DisableControlAction(0, 24, true)  -- Attack
-            DisableControlAction(0, 257, true) -- Attack 2
-            DisableControlAction(0, 25, true)  -- Aim
-            DisableControlAction(0, 263, true) -- Melee Attack 1
-
-            DisableControlAction(0, 45, true)  -- Reload
-            DisableControlAction(0, 22, true)  -- Jump
-            DisableControlAction(0, 44, true)  -- Cover
-            DisableControlAction(0, 37, true)  -- Select Weapon
-            DisableControlAction(0, 23, true)  -- Also 'enter'?
-
-            DisableControlAction(0, 288, true) -- Disable phone
-            DisableControlAction(0, 289, true) -- Inventory
-            DisableControlAction(0, 170, true) -- Animations
-            DisableControlAction(0, 167, true) -- Job
-
-            DisableControlAction(0, 26, true)  -- Disable looking behind
-            DisableControlAction(0, 73, true)  -- Disable clearing animation
-            DisableControlAction(2, 199, true) -- Disable pause screen
-
-            DisableControlAction(0, 59, true)  -- Disable steering in vehicle
-            DisableControlAction(0, 71, true)  -- Disable driving forward in vehicle
-            DisableControlAction(0, 72, true)  -- Disable reversing in vehicle
-
-            DisableControlAction(2, 36, true)  -- Disable going stealth
-
-            DisableControlAction(0, 264, true) -- Disable melee
-            DisableControlAction(0, 257, true) -- Disable melee
-            DisableControlAction(0, 140, true) -- Disable melee
-            DisableControlAction(0, 141, true) -- Disable melee
-            DisableControlAction(0, 142, true) -- Disable melee
-            DisableControlAction(0, 143, true) -- Disable melee
-            DisableControlAction(0, 75, true)  -- Disable exit vehicle
-            DisableControlAction(27, 75, true) -- Disable exit vehicle
-            EnableControlAction(0, 249, true)  -- Added for talking while cuffed
-            EnableControlAction(0, 46, true)   -- Added for talking while cuffed
-
-            if (not IsEntityPlayingAnim(PlayerPedId(), 'mp_arresting', 'idle', 3) and not IsEntityPlayingAnim(PlayerPedId(), 'mp_arrest_paired', 'crook_p2_back_right', 3)) and not QBCore.Functions.GetPlayerData().metadata['isdead'] then
-                loadAnimDict('mp_arresting')
-                TaskPlayAnim(PlayerPedId(), 'mp_arresting', 'idle', 8.0, -8, -1, cuffType, 0, 0, 0, 0)
-            end
-        end
-        if not isHandcuffed and not isEscorted then
-            Wait(2000)
-        end
+    if not Config.UseTarget then return end
+    while GetResourceState('vanta-target') ~= 'started' do Wait(100) end
+    local function option(label, icon, serverEvent, extra)
+        return {
+            icon = icon,
+            label = label,
+            action = function(entity)
+                local id = serverIdOf(entity)
+                if id then TriggerServerEvent(serverEvent, id, extra) end
+            end,
+            canInteract = function() return IsCop(true) and not isHandcuffed and not isEscorted end,
+        }
     end
+    exports['vanta-target']:AddGlobalPlayer({
+        options = {
+            option(Lang:t('target.cuff'), 'fas fa-handcuffs', 'police:server:CuffPlayer', false),
+            option(Lang:t('target.escort'), 'fas fa-user-group', 'police:server:EscortPlayer'),
+            option(Lang:t('target.search'), 'fas fa-magnifying-glass', 'police:server:SearchPlayer'),
+            option(Lang:t('target.put_in_vehicle'), 'fas fa-car-side', 'police:server:PutPlayerInVehicle'),
+            option(Lang:t('target.take_out_vehicle'), 'fas fa-car-side', 'police:server:SetPlayerOutVehicle'),
+        },
+        distance = Config.InteractDistance,
+    })
 end)

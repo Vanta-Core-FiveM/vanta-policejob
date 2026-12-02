@@ -108,7 +108,7 @@ local function RenderVehicleInfo(vehicle)
 	local pos = GetEntityCoords(vehicle)
 	local model = GetEntityModel(vehicle)
 	local vehname = GetLabelText(GetDisplayNameFromVehicleModel(model))
-	local licenseplate = QBCore.Functions.GetPlate(vehicle)
+	local licenseplate = Core.Functions.GetPlate(vehicle)
 	local speed = math.ceil(GetEntitySpeed(vehicle) * 3.6)
 	local street1, street2 = GetStreetNameAtCoord(pos.x, pos.y, pos.z)
 	local streetLabel = GetStreetNameFromHashKey(street1)
@@ -135,7 +135,7 @@ CreateThread(function()
 	while true do
 		Wait(0)
 		if LocalPlayer.state.isLoggedIn then
-			if PlayerJob.type == 'leo' and PlayerJob.onduty then
+			if IsCop(true) then
 				if IsPlayerInPolmav() then
 					local lPed = PlayerPedId()
 					local heli = GetVehiclePedIsIn(lPed)

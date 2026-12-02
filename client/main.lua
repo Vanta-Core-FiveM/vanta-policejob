@@ -1,232 +1,187 @@
--- Variables
-QBCore = exports['qb-core']:GetCoreObject({ 'Functions' })
-isHandcuffed = false
-cuffType = 1
-isEscorted = false
+-- Job state, duty blips, alerts, station blips, the cop count and the page's menu and input dialog.
+
 PlayerJob = {}
+CopCount = 0
 local DutyBlips = {}
 
--- Functions
-local function CreateDutyBlips(playerId, playerLabel, playerJob, playerLocation)
-    local ped = GetPlayerPed(playerId)
-    local blip = GetBlipFromEntity(ped)
-    if not DoesBlipExist(blip) then
-        if NetworkIsPlayerActive(playerId) then
-            blip = AddBlipForEntity(ped)
-        else
-            blip = AddBlipForCoord(playerLocation.x, playerLocation.y, playerLocation.z)
-        end
-        SetBlipSprite(blip, 1)
-        ShowHeadingIndicatorOnBlip(blip, true)
-        SetBlipRotation(blip, math.ceil(playerLocation.w))
-        SetBlipScale(blip, 1.0)
-        if playerJob == 'police' then
-            SetBlipColour(blip, 38)
-        else
-            SetBlipColour(blip, 5)
-        end
-        SetBlipAsShortRange(blip, true)
-        BeginTextCommandSetBlipName('STRING')
-        AddTextComponentSubstringPlayerName(playerLabel)
-        EndTextCommandSetBlipName(blip)
-        DutyBlips[#DutyBlips + 1] = blip
-    end
-
-    if GetBlipFromEntity(PlayerPedId()) == blip then
-        -- Ensure we remove our own blip.
-        RemoveBlip(blip)
-    end
+function IsCop(needDuty)
+    return PlayerJob ~= nil and Config.Jobs[PlayerJob.name] == true and (not needDuty or PlayerJob.onduty == true)
 end
 
--- Events
+local function clearDutyBlips()
+    for _, blip in pairs(DutyBlips) do RemoveBlip(blip) end
+    DutyBlips = {}
+end
 
-AddEventHandler('onResourceStart', function(resourceName)
-    if GetCurrentResourceName() == resourceName then
-        local player = QBCore.Functions.GetPlayerData()
-        PlayerJob = player.job
-    end
+local function setJob(job)
+    local wasOnDuty = IsCop(true)
+    PlayerJob = job or {}
+    if not IsCop(true) and not (PlayerJob.type == 'ems' and PlayerJob.onduty) then clearDutyBlips() end
+    if IsCop(true) and not wasOnDuty then TriggerEvent('vanta-policejob:client:WentOnDuty') end
+end
+
+local function refreshJob()
+    local data = Core.Functions.GetPlayerData() or {}
+    setJob(data.job)
+end
+
+RegisterNetEvent('Vanta:Client:OnPlayerLoaded', function() SetTimeout(1000, refreshJob) end)
+RegisterNetEvent('Vanta:Client:OnJobUpdate', function(job) setJob(job) end)
+RegisterNetEvent('Vanta:Client:SetDuty', function(duty)
+    local job = {}
+    for k, v in pairs(PlayerJob or {}) do job[k] = v end
+    job.onduty = duty == true
+    setJob(job)
 end)
-
-RegisterNetEvent('QBCore:Client:OnPlayerLoaded', function()
-    local player = QBCore.Functions.GetPlayerData()
-    PlayerJob = player.job
-    isHandcuffed = false
-    TriggerServerEvent('police:server:SetHandcuffStatus', false)
-    TriggerServerEvent('police:server:UpdateBlips')
-    TriggerServerEvent('police:server:UpdateCurrentCops')
-
-    if player.metadata.tracker then
-        local trackerClothingData = {
-            outfitData = {
-                ['accessory'] = {
-                    item = 13,
-                    texture = 0
-                }
-            }
-        }
-        TriggerEvent('qb-clothing:client:loadOutfit', trackerClothingData)
-    else
-        local trackerClothingData = {
-            outfitData = {
-                ['accessory'] = {
-                    item = -1,
-                    texture = 0
-                }
-            }
-        }
-        TriggerEvent('qb-clothing:client:loadOutfit', trackerClothingData)
-    end
-
-    if PlayerJob and PlayerJob.type ~= 'leo' then
-        if DutyBlips then
-            for _, v in pairs(DutyBlips) do
-                RemoveBlip(v)
-            end
-        end
-        DutyBlips = {}
-    end
-end)
-
-RegisterNetEvent('QBCore:Client:OnPlayerUnload', function()
-    TriggerServerEvent('police:server:UpdateBlips')
-    TriggerServerEvent('police:server:SetHandcuffStatus', false)
-    TriggerServerEvent('police:server:UpdateCurrentCops')
-    isHandcuffed = false
-    isEscorted = false
+RegisterNetEvent('Vanta:Client:OnPlayerUnload', function()
     PlayerJob = {}
-    ClearPedTasks(PlayerPedId())
-    DetachEntity(PlayerPedId(), true, false)
-    if DutyBlips then
-        for _, v in pairs(DutyBlips) do
-            RemoveBlip(v)
-        end
-        DutyBlips = {}
-    end
+    clearDutyBlips()
+end)
+AddEventHandler('onClientResourceStart', function(resource)
+    if resource == GetCurrentResourceName() and LocalPlayer.state.isLoggedIn then refreshJob() end
 end)
 
-RegisterNetEvent('QBCore:Client:SetDuty', function(newDuty)
-    PlayerJob.onduty = newDuty
+RegisterNetEvent('police:SetCopCount', function(amount) CopCount = tonumber(amount) or 0 end)
+
+-- ── Menus and input (drawn by the page) ────────────────────────────────────
+
+local menuCallback, inputCallback = nil, nil
+
+--- Opens a list menu. items = { { label, sub } }; onSelect(index) runs when one is picked.
+function OpenMenu(title, items, onSelect)
+    menuCallback = onSelect
+    SetNuiFocus(true, true)
+    Util.Ui('menu', { show = true, title = title, items = items })
+end
+
+--- Asks for one value. opts = { title, label, type = 'number'|'text', min, max, submit }; onSubmit(value).
+function OpenInput(opts, onSubmit)
+    inputCallback = onSubmit
+    SetNuiFocus(true, true)
+    opts.show = true
+    Util.Ui('input', opts)
+end
+
+local function closeUi()
+    menuCallback, inputCallback = nil, nil
+    SetNuiFocus(false, false)
+    Util.Ui('menu', { show = false })
+    Util.Ui('input', { show = false })
+end
+CloseUi = closeUi
+
+RegisterNUICallback('menuSelect', function(data, cb)
+    local fn = menuCallback
+    closeUi()
+    cb('ok')
+    if fn and type(data) == 'table' and tonumber(data.index) then CreateThread(function() fn(tonumber(data.index)) end) end
 end)
 
-RegisterNetEvent('QBCore:Client:OnPlayerUpdated', function(key, val)
-    if key == 'job' then
-        local JobInfo = val
-        if JobInfo.type ~= 'leo' then
-            if DutyBlips then
-                for _, v in pairs(DutyBlips) do
-                    RemoveBlip(v)
-                end
-            end
-            DutyBlips = {}
-        end
-        PlayerJob = JobInfo
-        TriggerServerEvent('police:server:UpdateBlips')
-    elseif key == 'all' then
-        local JobInfo = val.job
-        if JobInfo.type ~= 'leo' then
-            if DutyBlips then
-                for _, v in pairs(DutyBlips) do
-                    RemoveBlip(v)
-                end
-            end
-            DutyBlips = {}
-        end
-        PlayerJob = JobInfo
-        TriggerServerEvent('police:server:UpdateBlips')
-    end
+RegisterNUICallback('inputSubmit', function(data, cb)
+    local fn = inputCallback
+    closeUi()
+    cb('ok')
+    if fn and type(data) == 'table' then CreateThread(function() fn(data.value) end) end
 end)
 
-RegisterNetEvent('police:client:sendBillingMail', function(amount)
-    SetTimeout(math.random(2500, 4000), function()
-        local gender = Lang:t('info.mr')
-        if QBCore.Functions.GetPlayerData().charinfo.gender == 1 then
-            gender = Lang:t('info.mrs')
-        end
-        local charinfo = QBCore.Functions.GetPlayerData().charinfo
-        TriggerServerEvent('qb-phone:server:sendNewMail', {
-            sender = Lang:t('email.sender'),
-            subject = Lang:t('email.subject'),
-            message = Lang:t('email.message', { value = gender, value2 = charinfo.lastname, value3 = amount }),
-            button = {}
-        })
-    end)
+RegisterNUICallback('close', function(_, cb)
+    closeUi()
+    cb('ok')
 end)
 
-RegisterNetEvent('police:client:UpdateBlips', function(players)
-    if PlayerJob and (PlayerJob.type == 'leo' or PlayerJob.type == 'ems') and
-        PlayerJob.onduty then
-        if DutyBlips then
-            for _, v in pairs(DutyBlips) do
-                RemoveBlip(v)
-            end
-        end
-        DutyBlips = {}
-        if players then
-            for _, data in pairs(players) do
-                local id = GetPlayerFromServerId(data.source)
-                CreateDutyBlips(id, data.label, data.job, data.location)
-            end
-        end
-    end
-end)
+-- ── Hands up, mirrored into our state bag so the server can see it ─────────
 
-RegisterNetEvent('police:client:policeAlert', function(coords, text)
-    local street1, street2 = GetStreetNameAtCoord(coords.x, coords.y, coords.z)
-    local street1name = GetStreetNameFromHashKey(street1)
-    local street2name = GetStreetNameFromHashKey(street2)
-    QBCore.Functions.Notify({ text = text, caption = street1name .. ' ' .. street2name }, 'police')
-    PlaySound(-1, 'Lose_1st', 'GTAO_FM_Events_Soundset', 0, 0, 1)
-    local transG = 250
-    local blip = AddBlipForCoord(coords.x, coords.y, coords.z)
-    local blip2 = AddBlipForCoord(coords.x, coords.y, coords.z)
-    local blipText = Lang:t('info.blip_text', { value = text })
-    SetBlipSprite(blip, 60)
-    SetBlipSprite(blip2, 161)
-    SetBlipColour(blip, 1)
-    SetBlipColour(blip2, 1)
-    SetBlipDisplay(blip, 4)
-    SetBlipDisplay(blip2, 8)
-    SetBlipAlpha(blip, transG)
-    SetBlipAlpha(blip2, transG)
-    SetBlipScale(blip, 0.8)
-    SetBlipScale(blip2, 2.0)
-    SetBlipAsShortRange(blip, false)
-    SetBlipAsShortRange(blip2, false)
-    PulseBlip(blip2)
-    BeginTextCommandSetBlipName('STRING')
-    AddTextComponentSubstringPlayerName(blipText)
-    EndTextCommandSetBlipName(blip)
-    while transG ~= 0 do
-        Wait(180 * 4)
-        transG = transG - 1
-        SetBlipAlpha(blip, transG)
-        SetBlipAlpha(blip2, transG)
-        if transG == 0 then
-            RemoveBlip(blip)
-            return
-        end
-    end
-end)
-
-RegisterNetEvent('police:client:SendToJail', function(time)
-    TriggerServerEvent('police:server:SetHandcuffStatus', false)
-    isHandcuffed = false
-    isEscorted = false
-    ClearPedTasks(PlayerPedId())
-    DetachEntity(PlayerPedId(), true, false)
-    TriggerEvent('prison:client:Enter', time)
-end)
-
-RegisterNetEvent('police:client:SendPoliceEmergencyAlert', function()
-    local Player = QBCore.Functions.GetPlayerData()
-    TriggerServerEvent('police:server:policeAlert', Lang:t('info.officer_down', { lastname = Player.charinfo.lastname, callsign = Player.metadata.callsign }))
-    TriggerServerEvent('hospital:server:ambulanceAlert', Lang:t('info.officer_down', { lastname = Player.charinfo.lastname, callsign = Player.metadata.callsign }))
-end)
-
--- Threads
 CreateThread(function()
-    for i = 1, #Config.Locations['stations'] do
-        local station = Config.Locations['stations'][i]
+    local last = nil
+    while true do
+        local up = false
+        if GetResourceState('vanta-smallresources') == 'started' then
+            local ok, result = pcall(function() return exports['vanta-smallresources']:getHandsup() end)
+            up = ok and result == true
+        end
+        up = up or IsEntityPlayingAnim(PlayerPedId(), 'missminuteman_1ig_2', 'handsup_base', 3)
+        if up ~= last then
+            last = up
+            LocalPlayer.state:set('handsup', up, true)
+        end
+        Wait(500)
+    end
+end)
+
+-- ── Duty blips (only sent to on-duty police and EMS) ───────────────────────
+
+RegisterNetEvent('police:client:UpdateBlips', function(units)
+    clearDutyBlips()
+    if type(units) ~= 'table' then return end
+    local me = GetPlayerServerId(PlayerId())
+    for _, data in ipairs(units) do
+        if data.source ~= me then
+            local player = GetPlayerFromServerId(data.source)
+            local blip
+            if player ~= -1 and NetworkIsPlayerActive(player) then
+                blip = AddBlipForEntity(GetPlayerPed(player))
+            else
+                blip = AddBlipForCoord(data.location.x, data.location.y, data.location.z)
+            end
+            SetBlipSprite(blip, 1)
+            ShowHeadingIndicatorOnBlip(blip, true)
+            SetBlipRotation(blip, math.ceil(data.location.w or 0))
+            SetBlipScale(blip, 1.0)
+            SetBlipColour(blip, Config.Jobs[data.job] and 38 or 5)
+            SetBlipAsShortRange(blip, true)
+            BeginTextCommandSetBlipName('STRING')
+            AddTextComponentSubstringPlayerName(data.label ~= '' and data.label or (Config.Jobs[data.job] and 'Police' or 'EMS'))
+            EndTextCommandSetBlipName(blip)
+            DutyBlips[#DutyBlips + 1] = blip
+        end
+    end
+end)
+
+-- ── Alerts ─────────────────────────────────────────────────────────────────
+
+RegisterNetEvent('police:client:policeAlert', function(coords, text, title)
+    if not coords then return end
+    local street1, street2 = GetStreetNameAtCoord(coords.x, coords.y, coords.z)
+    local streetLabel = GetStreetNameFromHashKey(street1)
+    if street2 ~= 0 then streetLabel = streetLabel .. ' | ' .. GetStreetNameFromHashKey(street2) end
+    Core.Functions.Notify({ text = text, caption = (title and (title .. ' · ') or '') .. streetLabel }, 'police')
+    PlaySound(-1, 'Lose_1st', 'GTAO_FM_Events_Soundset', false, 0, true)
+    local alpha = 250
+    local blip = AddBlipForCoord(coords.x, coords.y, coords.z)
+    local pulse = AddBlipForCoord(coords.x, coords.y, coords.z)
+    SetBlipSprite(blip, 60)
+    SetBlipSprite(pulse, 161)
+    SetBlipColour(blip, 1)
+    SetBlipColour(pulse, 1)
+    SetBlipDisplay(blip, 4)
+    SetBlipDisplay(pulse, 8)
+    SetBlipScale(blip, 0.8)
+    SetBlipScale(pulse, 2.0)
+    SetBlipAsShortRange(blip, false)
+    SetBlipAsShortRange(pulse, false)
+    PulseBlip(pulse)
+    BeginTextCommandSetBlipName('STRING')
+    AddTextComponentSubstringPlayerName(Lang:t('info.blip_text', { value = text }))
+    EndTextCommandSetBlipName(blip)
+    while alpha > 0 do
+        Wait(720)
+        alpha = alpha - 1
+        SetBlipAlpha(blip, alpha)
+        SetBlipAlpha(pulse, alpha)
+    end
+    RemoveBlip(blip)
+    RemoveBlip(pulse)
+end)
+
+-- Panic button (radial menus send this): the server builds the message
+RegisterNetEvent('police:client:SendPoliceEmergencyAlert', function()
+    TriggerServerEvent('vanta-policejob:server:Panic')
+end)
+
+-- ── Station blips ──────────────────────────────────────────────────────────
+
+CreateThread(function()
+    for _, station in ipairs(Config.Locations['stations']) do
         local blip = AddBlipForCoord(station.coords.x, station.coords.y, station.coords.z)
         SetBlipSprite(blip, 60)
         SetBlipAsShortRange(blip, true)

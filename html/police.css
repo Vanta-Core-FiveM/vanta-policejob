@@ -1,0 +1,80 @@
+/* vanta-policejob: menus, the input dialog, the fingerprint scanner and the camera overlays. Components come from vanta.css. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+.is-hidden { display: none !important; }
+
+/* ── list menu: right side ── */
+.pol-menu { position: fixed; right: 4vw; top: 50%; transform: translateY(-50%); }
+.pol-card { width: 320px; padding: 14px; background: rgba(8, 9, 12, 0.9); }
+.pol-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.pol-head h3 { margin: 0; font: 700 15px/1.2 var(--v-font); display: flex; align-items: center; gap: 8px; }
+.pol-head h3 svg { width: 16px; height: 16px; color: var(--v-police); }
+.pol-close { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.06); color: var(--v-text-2); cursor: pointer; }
+.pol-close:hover { color: var(--v-text); background: rgba(255, 255, 255, 0.12); }
+.pol-close svg { width: 14px; height: 14px; }
+.pol-list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
+.pol-item {
+    display: grid; gap: 3px; padding: 11px 12px; text-align: left; border: 0; border-radius: 10px; cursor: pointer;
+    font: 600 14px/1.2 var(--v-font); color: var(--v-text); background: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 0 0 1px var(--v-border);
+}
+.pol-item:hover, .pol-item:focus-visible { outline: none; background: var(--v-accent-soft); box-shadow: 0 0 0 1px var(--v-accent-line); }
+.pol-item small { font-weight: 500; font-size: 12px; color: var(--v-text-3); }
+.pol-empty { margin: 8px 0; color: var(--v-text-3); font: 500 13px var(--v-font); }
+
+/* ── input dialog: centre ── */
+.pol-input { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.25); }
+.pol-input form { display: grid; gap: 12px; }
+.pol-input label { display: grid; gap: 6px; font: 600 12px/1 var(--v-font); color: var(--v-text-2); }
+.pol-input input {
+    width: 100%; padding: 11px 12px; border: 0; border-radius: 10px; font: 600 15px/1.2 var(--v-font); color: var(--v-text);
+    background: rgba(255, 255, 255, 0.06); box-shadow: 0 0 0 1px var(--v-border); outline: none;
+}
+.pol-input input:focus { box-shadow: 0 0 0 1px var(--v-accent-line), 0 0 0 4px var(--v-accent-soft); }
+.pol-input .pol-hint { margin: -4px 0 0; font: 500 12px var(--v-font); color: var(--v-text-3); }
+.pol-submit {
+    padding: 11px 12px; border: 0; border-radius: 10px; cursor: pointer; font: 700 14px/1 var(--v-font);
+    color: #fff; background: var(--v-accent);
+}
+.pol-submit:hover { filter: brightness(1.1); }
+
+/* ── fingerprint scanner ── */
+.pol-finger { position: fixed; inset: 0; display: grid; place-items: center; }
+.pol-finger .pol-card { width: 300px; text-align: center; }
+.pol-pad {
+    display: grid; place-items: center; width: 140px; height: 170px; margin: 6px auto 12px; border: 0; border-radius: 70px 70px 40px 40px;
+    color: var(--v-accent-hi); background: radial-gradient(circle at 50% 40%, var(--v-accent-soft), rgba(255, 255, 255, 0.03));
+    box-shadow: 0 0 0 1px var(--v-accent-line), 0 0 40px -10px var(--v-accent-glow); cursor: pointer;
+}
+.pol-pad svg { width: 70px; height: 70px; }
+.pol-pad:hover { filter: brightness(1.2); }
+.pol-pad.is-scanned { animation: pol-glow 0.6s ease 2; }
+.pol-result { display: grid; gap: 4px; }
+.pol-result span { font: 600 11px/1 var(--v-font); letter-spacing: 0.12em; text-transform: uppercase; color: var(--v-text-3); }
+.pol-result strong { font: 700 16px/1.2 var(--v-mono); color: var(--v-text); word-break: break-all; }
+@keyframes pol-glow { 50% { box-shadow: 0 0 0 2px var(--v-accent), 0 0 60px var(--v-accent-glow); } }
+
+/* ── security camera ── */
+.pol-cam { position: fixed; inset: 0; font: 600 18px/1.2 var(--v-mono); color: #fff; text-transform: uppercase; }
+.pol-cam.is-offline { background: #141416; }
+.pol-cam > div { position: absolute; padding: 6px 10px; border-radius: 6px; background: rgba(0, 0, 0, 0.8); }
+.pol-cam .cam-label { left: 50%; bottom: 10%; transform: translateX(-50%); }
+.pol-cam .cam-date { left: 6%; top: 8%; }
+.pol-cam .cam-time { right: 6%; top: 8%; }
+.pol-cam .cam-ip { right: 6%; bottom: 16%; }
+.pol-cam .cam-state { right: 6%; bottom: 10%; color: var(--v-success); }
+.pol-cam.is-offline .cam-state { color: var(--v-danger); }
+.pol-cam .cam-rec { left: 6%; bottom: 10%; color: var(--v-danger); display: flex; align-items: center; gap: 8px; }
+.pol-cam .cam-rec::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--v-danger); animation: pol-blink 1s steps(1) infinite; }
+@keyframes pol-blink { 50% { opacity: 0; } }
+
+/* ── helicopter camera ── */
+.pol-heli { position: fixed; inset: 0; font: 600 16px/1.2 var(--v-mono); color: #fff; text-transform: uppercase; text-shadow: 0 0 3px #000, 0 0 1px #000; }
+.pol-heli .heli-box { position: absolute; left: 50%; top: 50%; width: 70px; height: 70px; transform: translate(-50%, -50%); border: 1px solid var(--v-danger); }
+.pol-heli .heli-info { display: none; }
+.pol-heli.has-info .heli-info { display: block; }
+.pol-heli .heli-model { position: absolute; left: 50%; top: 35%; transform: translateX(-50%); }
+.pol-heli .heli-plate { position: absolute; left: 50%; bottom: 30%; transform: translateX(-50%); }
+.pol-heli .heli-street { position: absolute; left: 62%; top: 49%; }
+.pol-heli .heli-speed { position: absolute; left: 33%; top: 35%; font-size: 22px; }
+.pol-heli .heli-scan { position: absolute; left: 37%; bottom: 39%; width: 12px; height: 20vh; border: 2px solid #ccc; display: flex; align-items: flex-end; }
+.pol-heli .heli-scan span { display: block; width: 100%; background: #ccc; }
