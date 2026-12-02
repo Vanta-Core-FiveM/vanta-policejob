@@ -3,7 +3,7 @@ Config = {}
 -- ── General ────────────────────────────────────────────────────────────────
 Config.UseTarget = GetConvar('UseTarget', 'true') ~= 'false' and GetResourceState('vanta-target') ~= 'missing' -- vanta-target interactions (on by default; `setr UseTarget false` in server.cfg for [E] prompts)
 Config.Jobs = { police = true }   -- Jobs that count as police (add 'sheriff' etc. here). Checked on the server for every action.
-Config.FuelResources = { 'LegacyFuel', 'cdn-fuel', 'ps-fuel', 'qb-fuel' } -- the first one running fills job vehicles
+Config.FuelResources = { 'vanta-fuel', 'LegacyFuel', 'cdn-fuel', 'ps-fuel', 'qb-fuel' } -- the first one running fills job vehicles
 
 -- ── Distances (checked on the server) ──────────────────────────────────────
 Config.InteractDistance = 2.5     -- cuff, escort, search, seize, jail, bill, anklet, DNA, fingerprint
