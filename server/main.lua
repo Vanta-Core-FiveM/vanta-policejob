@@ -397,7 +397,9 @@ local function setupArmory()
         end
     end
     pcall(function()
-        armoryHook = inv:AddHook('ItemBought', function(data)
+        -- vanta-inventory calls hooks as fn(shopType, data)
+        armoryHook = inv:AddHook('ItemBought', function(shopType, data)
+            if type(shopType) == 'table' and data == nil then data = shopType end -- older inventories pass only the data
             if type(data) ~= 'table' or type(data.shop) ~= 'table' then return end
             if not Police.CanUseArmory(data.toId, data.shop.name) then return false end
         end)
