@@ -555,5 +555,7 @@ end)
 
 exports('GetCopCount', Police.CopCount)
 exports('IsHandcuffed', function(src) return Police.IsCuffed(src) end)
+-- other resources (vanta-radialmenu putting someone in a trunk) let go of an escort first
+exports('ReleaseEscort', function(target) if Police.ReleaseEscort then Police.ReleaseEscort(tonumber(target)) end end)
 exports('IsPolice', function(src, needDuty) return Police.IsCop(Core.Functions.GetPlayer(src), needDuty ~= false) end)
 exports('Alert', function(coords, message) Police.Alert(coords, Police.Clean(message) or Lang:t('info.new_call')) end)
